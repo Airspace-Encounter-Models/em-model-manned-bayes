@@ -53,7 +53,7 @@ function [g, lat_CA_deg, lon_CA_deg, lat_US_deg, lon_US_deg, lat_islands_deg, lo
     parse(p, lat_deg, lon_deg, varargin{:});
 
     %% Preallocate Output
-    g = zeros(size(lat_deg));
+    g = NaN(size(lat_deg));
 
     %% Load Natural Earth Adminstrative Boundaries
     ne_admin = shaperead(p.Results.inFile, 'UseGeoCoords', true);
