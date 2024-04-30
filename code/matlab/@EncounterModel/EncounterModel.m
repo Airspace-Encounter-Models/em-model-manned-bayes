@@ -7,12 +7,14 @@ classdef EncounterModel < handle
         labels_initial(1, :) cell
         labels_transition(1, :) cell
 
-        % maps variable at time t to same variable at time t+1 or t-1
+        % maps variable at time t to same variable at time t+n or t-n
         temporal_map(:, 2) double {mustBeInteger, mustBeNonnegative, mustBeFinite}
+        timestep(1, 1) double {mustBeNumericOrLogical, mustBeFinite}
 
         % Graphical network
         G_initial(:, :) logical {mustBeNumericOrLogical, mustBeNonnegative, mustBeFinite}
         G_transition(:, :) logical {mustBeNumericOrLogical, mustBeNonnegative, mustBeFinite}
+
     end
 
     properties (SetAccess = public, GetAccess = public)
@@ -49,6 +51,8 @@ classdef EncounterModel < handle
         start(:, 1) cell
 
         isAutoUpdate(1, 1) logical {mustBeNumericOrLogical}
+
+        units(:, 2) table
     end
 
     properties (Dependent = true, GetAccess = public)
@@ -67,6 +71,8 @@ classdef EncounterModel < handle
 
         cutpoints_fine(1, :) cell
         dediscretize_parameters(1, :) cell
+
+        idx_initial_temporal_map
     end
 
     %% Constructor Function and Helpers
@@ -141,6 +147,15 @@ classdef EncounterModel < handle
                 self.preallocNInitial;
             end
 
+            if isempty(self.N_transition)
+                self.N_transition = cell(self.n_transition, 1);
+                dynamic_variables = self.temporal_map(:, 2)';
+                for i = dynamic_variables
+                    q = prod(self.r_transition(self.G_transition(:, i))); % q_i
+                    self.N_transition{i} = sparse(self.r_transition(i), q);
+                end
+            end
+
             % Preallocate start cell array for sampling
             self.preallocStart;
 
@@ -149,6 +164,9 @@ classdef EncounterModel < handle
             self.updateDirichletTransition;
 
             self.isAutoUpdate = true;
+
+            % set default units
+            self.constructDefaultUnits;
 
         end % End constructor
 
@@ -200,6 +218,12 @@ classdef EncounterModel < handle
                 self.updateDirichletInitial;
                 self.updateDirichletTransition;
             end
+        end
+
+        function self = set.start(self, newValue)
+            assert(length(newValue) == length(self.N_initial), ...
+                   'Length of start cell array must have the same length as N_initial');
+            self.start = newValue;
         end
 
         function setParameters(self, N_initial, N_transition, all_repeat, all_change)
@@ -282,6 +306,49 @@ classdef EncounterModel < handle
             self.N_initial = N_initial;
         end
 
+        function constructDefaultUnits(self)
+
+            % Get unique labels and preallocate
+            ulabels = string(self.labels_initial)';
+            units = table(ulabels, strings(size(ulabels)), ...
+                          'VariableNames', {'label', 'unit'});
+
+            % Iterate over labels
+            for ii = 1:1:size(units, 1)
+                % Get it label
+                ii_label = strrep(strtrim(units.label(ii)), '"', '');
+
+                % Parse label and assign default unit
+                ii_unit = strings(1, 1);
+                switch ii_label
+                    case "L"
+                        ii_unit = "ft";
+                    case "hmd"
+                        ii_unit = "ft";
+                    case "tca"
+                        ii_unit = "s";
+                    case "vmd"
+                        ii_unit = "ft";
+                    case "v"
+                        ii_unit = "kts";
+                    case "\beta"
+                        ii_unit = "deg";
+                    case "\chi"
+                        ii_unit = "deg";
+                    case "\dot h"
+                        ii_unit = "ft_min";
+                    case "\dot \psi"
+                        ii_unit = "deg_s";
+                    case "\dot v"
+                        ii_unit = "kts_s2";
+                end
+                units.unit(ii) = ii_unit;
+            end
+
+            % Assign
+            self.units = units;
+        end
+
     end
 
     %% Getters
@@ -317,14 +384,54 @@ classdef EncounterModel < handle
             end
         end
 
+        function value = get.idx_initial_temporal_map(self)
+
+            % Number of dynamic variables
+            % n_dynvars = numel(self.temporal_map);
+
+            % Preallocate
+            value = zeros(1, self.n_transition);
+
+            % Get labels of dynamic variables in transition matrix
+            labels_trans = self.labels_transition; % (self.temporal_map(:));
+
+            % Remove trailing whitespace and ""
+            labels_trans = strrep(strtrim(labels_trans), '"', '');
+            labels_init  = strrep(strtrim(self.labels_initial), '"', '');
+
+            % Find first '(' and remove (t), (t+1), etc from labels
+            idx_e = strfind(labels_trans, '(');
+            is_dynvar = cellfun(@any, idx_e);
+
+            labels_trans(is_dynvar) = cellfun(@(x, e)(x(1:e - 1)), ...
+                                              labels_trans(is_dynvar), idx_e(is_dynvar), 'uni', false);
+
+            % Iterate over dynamic variables
+            for ii = 1:1:self.n_transition
+
+                % Find label of dynamic variable in transition network with
+                % the label of variables in the initial network
+                idx_ii = find(matches(labels_init, labels_trans{ii}));
+
+                % Error checking
+                if ismissing(idx_ii)
+                    warning('Empty output using matches() to match transition label of %s with variable in the initial network, trying contains()', labels_trans{ii});
+                    idx_ii = find(contains(labels_init, labels_trans{ii}));
+                end
+                assert(~ismissing(idx_ii), ...
+                       'Cannot match transition label to any label in the initial network');
+
+                % Assign cutpoint
+                value(ii) = idx_ii;
+            end
+        end
+
         function value = get.cutpoints_transition(self)
-            is_dot = contains(self.labels_initial,"\dot");
-            value = [self.cutpoints_initial, self.cutpoints_initial(is_dot)];
+            value = self.cutpoints_initial(self.idx_initial_temporal_map);
         end
 
         function value = get.bounds_transition(self)
-            is_dot = contains(self.labels_initial,"\dot");
-            value = [self.bounds_initial; self.bounds_initial(is_dot, :)]; % repeat bounds for last 3 vars in initial
+            value = self.bounds_initial(self.idx_initial_temporal_map);
         end
 
         function value = get.dediscretize_parameters(self)
@@ -350,4 +457,39 @@ classdef EncounterModel < handle
         end
 
     end
+
+    %% llsc
+    methods
+
+        function result = arrayForLLGrid(obj)
+            out_init = cellfun(@full, obj.N_initial, 'uni', false);
+            out_trans = cellfun(@full, obj.N_transition, 'uni', false);
+            result = [obj.all_repeat'; obj.all_change'; cells2array(out_init); cells2array(out_trans)];
+        end
+
+        function loadArrayForLLGrid(obj, result)
+            result = sum(result, 1);
+            result = result';
+
+            first_all_repeat = 1;
+            last_all_repeat  = numel(obj.all_repeat);
+            first_all_change = last_all_repeat + 1;
+            last_all_change  = last_all_repeat + numel(obj.all_change);
+            first_N_initial = last_all_change + 1;
+            last_N_initial  = last_all_change + numel(cells2array(obj.N_initial));
+            first_N_transition = last_N_initial + 1;
+            last_N_transition  = last_N_initial + numel(cells2array(obj.N_transition));
+
+            obj.all_repeat = result(first_all_repeat:last_all_repeat);
+            obj.all_change = result(first_all_change:last_all_change);
+
+            dims_initial = bn_getdims(obj.G_initial, obj.r_initial);
+            dims_transition = dbn_getdims(obj.G_transition, obj.r_transition, obj.temporal_map);
+
+            obj.N_initial = array2cells(result(first_N_initial:last_N_initial), dims_initial);
+            obj.N_transition = array2cells(result(first_N_transition:last_N_transition), dims_transition);
+        end
+
+    end
+
 end % End class def
