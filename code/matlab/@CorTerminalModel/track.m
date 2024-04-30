@@ -12,6 +12,7 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
     addParameter(p, 'firstID', 1, @isnumeric);
     addParameter(p, 'isPlot', false, @islogical);
     addParameter(p, 'minEncTime_s', 30, @isnumeric); % Minimum amount of time that ownship and intruder must overlap
+    addParameter(p, 'mintcpa_s', 30, @isnumeric); % tcpa >= mintcpa_s
     addParameter(p, 'thresDist_ft', 2.5 * 6076, @isnumeric); % Criteria if track is "close" to runway, aligns with thresDist_ft from classifyTakeoffLand()
     addParameter(p, 'thresAltLow_ft', 750, @isnumeric); % Criteria if track is low relative runway, aligns with thresAltLow_ft from classifyTakeoffLand()
     addParameter(p, 'thresVertRate_ft_s', 300 / 60, @isnumeric); % Criteria for vertical rate (in determining a climb/descend vs. level)
@@ -51,6 +52,8 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
         is_good = false;
         counter = 0;
         id = ii + (firstID - 1);
+
+        ii_seed = rng;
 
         while ~is_good
 
@@ -119,7 +122,7 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
                     case 1 % land
                         is_int_intent_good = is_descend(2);
                     case 2 % takeoff
-                        is_int_intent_good = isClimb(2);
+                        is_int_intent_good = is_climb(2);
                     otherwise % transit
                         is_int_intent_good = true;
                 end
@@ -131,15 +134,28 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
                         is_own_intent_good = is_descend(1) && (percentHeadingGood >= .95);
                     case 2 % takeoff
                         percentHeadingGood = nnz(traj(1).heading_deg >= 270 - 30 & traj(1).heading_deg <= 270 + 30) / numel(traj(1).heading_deg);
-                        is_own_intent_good = isClimb(1) && (percentHeadingGood >= .95);
+                        is_own_intent_good = is_climb(1) && (percentHeadingGood >= .95);
                 end
 
                 % Check dynamics, if other criteria are good
                 [is_dyn_good1] = self.CheckDynamicLimits(traj(1), self.dynLimits1);
                 [is_dyn_good2] = self.CheckDynamicLimits(traj(2), self.dynLimits2);
 
+                % Format trajectory files
+                [trajFrmt, tcpa_adjusted] = self.reformatTrajFiles(traj, tcpa_s);
+
+                % Check that adjusted tcpa is good
+                is_tcpa_adjusted_good = tcpa_adjusted >= p.Results.mintcpa_s;
+
                 % Check all criteria
-                is_good = is_cpa_good & is_longenough & is_runway_good & is_own_intent_good & is_int_intent_good & is_dyn_good1 & is_dyn_good2;
+                is_good = is_tcpa_adjusted_good & ...
+                    is_cpa_good & ...
+                    is_longenough & ...
+                    is_runway_good & ...
+                    is_own_intent_good & ...
+                    is_int_intent_good & ...
+                    is_dyn_good1 & ...
+                    is_dyn_good2;
             end
 
             if ~is_good
@@ -155,8 +171,6 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
         end
 
         % Assign output
-        % Format trajectory files
-        [trajFrmt, tcpa_adjusted] = self.reformatTrajFiles(traj, tcpa_s);
 
         % Assign encounter struct
         out_results(ii).sample = sample_geo;
@@ -168,6 +182,7 @@ function [out_results, gen_time_s] = track(self, nSamples, varargin)
         end
 
         % Add some additional metadata
+        out_results(ii).sample.seed = ii_seed;
         out_results(ii).sample.id = id;
         out_results(ii).sample.tcpa = tcpa_adjusted;
         out_results(ii).sample.hmd_ft = hmd_ft;
