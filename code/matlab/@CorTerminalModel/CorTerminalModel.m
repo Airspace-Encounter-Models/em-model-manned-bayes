@@ -430,7 +430,7 @@ classdef CorTerminalModel < EncounterModel
             else
                 f = figure(fig_num);
             end
-            set(f, 'Units', 'inches', 'Position', [2 2 5.4 7.5]);
+            set(f, 'Units', 'inches', 'Position', [1 1 5.4 7.5]);
             tiledlayout('flow', 'Padding', 'none', 'TileSpacing', 'normal');
             set(gcf, 'name', 'plotGeneratedEncounter');
 
